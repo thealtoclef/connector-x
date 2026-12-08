@@ -34,6 +34,10 @@ mod postgres_arrowstream;
 mod sqlite_arrow;
 #[cfg(all(feature = "src_sqlite", feature = "dst_arrow"))]
 mod sqlite_arrowstream;
+#[cfg(all(feature = "src_spanner", feature = "dst_arrow"))]
+mod spanner_arrow;
+#[cfg(all(feature = "src_spanner", feature = "dst_arrow"))]
+mod spanner_arrowstream;
 #[cfg(all(feature = "src_trino", feature = "dst_arrow"))]
 mod trino_arrow;
 #[cfg(all(feature = "src_trino", feature = "dst_arrow"))]
@@ -96,6 +100,10 @@ pub use sqlite_arrowstream::{
     SQLiteArrowTransport as SQLiteArrowStreamTransport,
     SQLiteArrowTransportError as SQLiteArrowStreamTransportError,
 };
+#[cfg(all(feature = "src_spanner", feature = "dst_arrow"))]
+pub use spanner_arrow::{SpannerArrowTransport, SpannerArrowTransportError};
+#[cfg(all(feature = "src_spanner", feature = "dst_arrow"))]
+pub use spanner_arrowstream::{SpannerArrowStreamTransport, SpannerArrowStreamTransportError};
 #[cfg(all(feature = "src_trino", feature = "dst_arrow"))]
 pub use trino_arrow::{TrinoArrowTransport, TrinoArrowTransportError};
 #[cfg(all(feature = "src_trino", feature = "dst_arrow"))]

@@ -14,6 +14,7 @@ chapters:
     - file: databases/mysql
     - file: databases/oracle
     - file: databases/postgres
+    - file: databases/spanner
     - file: databases/sqlite
     - file: databases/clickhouse
   - file: freq_questions

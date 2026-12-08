@@ -221,6 +221,8 @@ pub mod prelude {
     pub use crate::sources::oracle::OracleSource;
     #[cfg(feature = "src_postgres")]
     pub use crate::sources::postgres::PostgresSource;
+    #[cfg(feature = "src_spanner")]
+    pub use crate::sources::spanner::SpannerSource;
     #[cfg(feature = "src_sqlite")]
     pub use crate::sources::sqlite::SQLiteSource;
     #[cfg(feature = "src_trino")]

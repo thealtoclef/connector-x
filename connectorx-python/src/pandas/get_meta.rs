@@ -4,7 +4,7 @@ use super::{
     transports::{
         BigQueryPandasTransport, ClickHousePandasTransport, MsSQLPandasTransport,
         MysqlPandasTransport, OraclePandasTransport, PostgresPandasTransport,
-        SqlitePandasTransport, TrinoPandasTransport,
+        SpannerPandasTransport, SqlitePandasTransport, TrinoPandasTransport,
     },
 };
 use crate::errors::ConnectorXPythonError;
@@ -21,6 +21,7 @@ use connectorx::{
             rewrite_tls_args, BinaryProtocol as PgBinaryProtocol, CSVProtocol, CursorProtocol,
             PostgresSource, SimpleProtocol,
         },
+        spanner::SpannerSource,
         sqlite::SQLiteSource,
         trino::TrinoSource,
     },
@@ -232,6 +233,17 @@ pub fn get_meta<'py>(
             let rt = Arc::new(tokio::runtime::Runtime::new().expect("Failed to create runtime"));
             let source = ClickHouseSource::new(rt, &source_conn.conn[..])?;
             let dispatcher = PandasDispatcher::<_, ClickHousePandasTransport>::new(
+                source,
+                destination,
+                queries,
+                None,
+            );
+            dispatcher.get_meta(py)?
+        }
+        SourceType::Spanner => {
+            let rt = Arc::new(tokio::runtime::Runtime::new().expect("Failed to create runtime"));
+            let source = SpannerSource::new(rt, &source_conn.conn[..])?;
+            let dispatcher = PandasDispatcher::<_, SpannerPandasTransport>::new(
                 source,
                 destination,
                 queries,

@@ -93,6 +93,9 @@ pgvector = { version = "0.4", features = [
 ], optional = true }
 chrono-tz = { version = "0.10.4", optional = true }
 rustc-hash = { version = "2.1.1", optional = true }
+google-cloud-spanner = { version = "0.35", default-features = false, features = [
+  "default-rustls-provider",
+], optional = true }
 
 [lib]
 crate-type = ["cdylib", "rlib"]
@@ -104,6 +107,8 @@ env_logger = "0.11"
 iai = "0.1"
 testcontainers = { version = "0.28", features = ["blocking"] }
 ureq = { version = "3", features = ["json"] }
+google-cloud-lro = "1"
+google-cloud-spanner-admin-instance-v1 = "1"
 
 # pprof depends on nix/pthread and does not build on Windows.
 [target.'cfg(unix)'.dev-dependencies]
@@ -122,6 +127,7 @@ all = [
   "src_dummy",
   "src_trino",
   "src_clickhouse",
+  "src_spanner",
   "dst_arrow",
   "dst_polars",
   "federation",
@@ -205,6 +211,12 @@ src_clickhouse = [
   "chrono-tz",
   "regex",
   "rustc-hash",
+]
+src_spanner = [
+  "google-cloud-spanner",
+  "tokio",
+  "futures",
+  "rust_decimal",
 ]
 federation = ["j4rs"]
 fed_exec = ["datafusion", "tokio"]

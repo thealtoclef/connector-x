@@ -6,6 +6,7 @@
     feature = "src_oracle",
     feature = "src_bigquery",
     feature = "src_clickhouse",
+    feature = "src_spanner",
 ))]
 use crate::arrow_batch_iter::ArrowBatchIter;
 #[cfg(feature = "src_mysql")]
@@ -276,6 +277,18 @@ pub fn get_arrow(
             );
             dispatcher.run()?;
         }
+        #[cfg(feature = "src_spanner")]
+        SourceType::Spanner => {
+            let rt = Arc::new(tokio::runtime::Runtime::new().expect("Failed to create runtime"));
+            let source = SpannerSource::new(rt, &source_conn.conn[..])?;
+            let dispatcher = Dispatcher::<_, _, SpannerArrowTransport>::new(
+                source,
+                &mut destination,
+                queries,
+                origin_query,
+            );
+            dispatcher.run()?;
+        }
         _ => throw!(ConnectorXOutError::SourceNotSupport(format!(
             "{:?}",
             source_conn.ty
@@ -297,6 +310,7 @@ pub fn get_arrow(
         feature = "src_oracle",
         feature = "src_bigquery",
         feature = "src_clickhouse",
+        feature = "src_spanner",
     )),
     allow(unused_variables, unreachable_code)
 )]
@@ -351,6 +365,10 @@ pub fn new_record_batch_iter(
         #[cfg(feature = "src_clickhouse")]
         SourceType::ClickHouse => {
             clickhouse_record_batch_iter(source_conn, origin_query, queries, batch_size)?
+        }
+        #[cfg(feature = "src_spanner")]
+        SourceType::Spanner => {
+            spanner_record_batch_iter(source_conn, origin_query, queries, batch_size)?
         }
         _ => throw!(ConnectorXOutError::SourceNotSupport(format!(
             "{:?}",
@@ -624,6 +642,28 @@ fn clickhouse_record_batch_iter(
     let rt = Arc::new(tokio::runtime::Runtime::new().expect("Failed to create runtime"));
     let source = ClickHouseSource::new(rt, &source_conn.conn[..])?;
     let batch_iter = ArrowBatchIter::<_, ClickHouseArrowStreamTransport>::new(
+        source,
+        destination,
+        origin_query,
+        queries,
+    )?;
+    let iter: Box<dyn RecordBatchIterator> = Box::new(batch_iter);
+    iter
+}
+
+/// [`new_record_batch_iter`] for Spanner.
+#[cfg(feature = "src_spanner")]
+#[throws(ConnectorXOutError)]
+fn spanner_record_batch_iter(
+    source_conn: &SourceConn,
+    origin_query: Option<String>,
+    queries: &[CXQuery<String>],
+    batch_size: usize,
+) -> Box<dyn RecordBatchIterator> {
+    let destination = ArrowStreamDestination::new_with_batch_size(batch_size);
+    let rt = Arc::new(tokio::runtime::Runtime::new().expect("Failed to create runtime"));
+    let source = SpannerSource::new(rt, &source_conn.conn[..])?;
+    let batch_iter = ArrowBatchIter::<_, SpannerArrowStreamTransport>::new(
         source,
         destination,
         origin_query,

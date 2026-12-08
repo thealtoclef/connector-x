@@ -265,6 +265,12 @@ pub fn get_col_range_with_pre_queries(
         SourceType::Trino => trino_get_partition_range(&source_conn.conn, query, col),
         #[cfg(feature = "src_clickhouse")]
         SourceType::ClickHouse => clickhouse_get_partition_range(&source_conn.conn, query, col),
+        #[cfg(feature = "src_spanner")]
+        SourceType::Spanner => Ok(crate::sources::spanner::get_partition_range(
+            source_conn.conn.as_str(),
+            query,
+            col,
+        )?),
         _ => Err(ConnectorXOutError::SourceNotSupport(format!(
             "{:?}",
             source_conn.ty
@@ -314,6 +320,14 @@ pub fn get_part_query(
         SourceType::ClickHouse => {
             single_col_partition_query(query, col, lower, upper, &ClickHouseDialect {})?
         }
+        #[cfg(feature = "src_spanner")]
+        SourceType::Spanner => single_col_partition_query(
+            query,
+            col,
+            lower,
+            upper,
+            &crate::sources::spanner::SpannerDialect {},
+        )?,
         _ => throw!(ConnectorXOutError::SourceNotSupport(format!(
             "{:?}",
             source_conn.ty

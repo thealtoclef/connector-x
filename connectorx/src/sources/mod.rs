@@ -20,6 +20,9 @@ pub mod oracle;
 pub mod postgres;
 #[cfg(feature = "src_sqlite")]
 pub mod sqlite;
+/// Google Cloud Spanner source.
+#[cfg(feature = "src_spanner")]
+pub mod spanner;
 /// Trino source.
 #[cfg(feature = "src_trino")]
 pub mod trino;

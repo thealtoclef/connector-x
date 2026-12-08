@@ -23,6 +23,7 @@ static MSSQL_INIT: Once = Once::new();
 static TRINO_INIT: Once = Once::new();
 static CLICKHOUSE_INIT: Once = Once::new();
 static ORACLE_INIT: Once = Once::new();
+static SPANNER_INIT: Once = Once::new();
 
 fn scripts_dir() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../scripts")
@@ -418,4 +419,224 @@ EXIT;\n"
     });
 
     env::var("ORACLE_URL").expect("ORACLE_URL must be set")
+}
+
+/// Return the connection string of a Spanner database loaded with the test data.
+///
+/// With `SPANNER_URL` set, the test tables are (re)created in that database: point it at a real
+/// database, or at an emulator together with `SPANNER_EMULATOR_HOST`. Otherwise a Spanner emulator
+/// testcontainer is started and an instance and database are created in it.
+#[cfg(feature = "src_spanner")]
+pub fn spanner_url() -> String {
+    SPANNER_INIT.call_once(|| {
+        if let Ok(url) = env::var("SPANNER_URL") {
+            spanner_setup(&url, None);
+            return;
+        }
+
+        let container = GenericImage::new("gcr.io/cloud-spanner-emulator/emulator", "latest")
+            .with_exposed_port(9010.tcp())
+            .with_exposed_port(9020.tcp())
+            .with_wait_for(WaitFor::message_on_stderr("gRPC server listening"))
+            .with_startup_timeout(Duration::from_secs(180))
+            .start()
+            .expect("start spanner emulator testcontainer");
+        let host = container.get_host().expect("emulator host").to_string();
+        let grpc_port = container
+            .get_host_port_ipv4(9010)
+            .expect("emulator gRPC port");
+        let rest_port = container
+            .get_host_port_ipv4(9020)
+            .expect("emulator REST port");
+        wait_for_tcp_ready(
+            &host,
+            grpc_port,
+            Duration::from_secs(60),
+            "spanner emulator",
+        );
+        wait_for_tcp_ready(
+            &host,
+            rest_port,
+            Duration::from_secs(60),
+            "spanner emulator",
+        );
+
+        env::set_var("SPANNER_EMULATOR_HOST", format!("{host}:{grpc_port}"));
+        let url = "spanner://projects/cx-test/instances/cx-test/databases/cx-test";
+        spanner_setup(url, Some(format!("http://{host}:{rest_port}")));
+        env::set_var("SPANNER_URL", url);
+
+        // Keep the container alive for the test process lifetime.
+        std::mem::forget(container);
+    });
+
+    env::var("SPANNER_URL").expect("SPANNER_URL must be set")
+}
+
+#[cfg(feature = "src_spanner")]
+const SPANNER_DDL: &[&str] = &[
+    "CREATE TABLE test_table (
+        test_int INT64 NOT NULL,
+        test_nullint INT64,
+        test_str STRING(100),
+        test_float FLOAT64,
+        test_bool BOOL
+    ) PRIMARY KEY (test_int)",
+    "CREATE TABLE test_types (
+        test_int INT64 NOT NULL,
+        test_bool BOOL,
+        test_date DATE,
+        test_timestamp TIMESTAMP,
+        test_float FLOAT64,
+        test_float32 FLOAT32,
+        test_numeric NUMERIC,
+        test_str STRING(100),
+        test_bytes BYTES(MAX),
+        test_json JSON,
+        test_int_array ARRAY<INT64>,
+        test_str_array ARRAY<STRING(MAX)>,
+        test_float_array ARRAY<FLOAT64>,
+        test_bool_array ARRAY<BOOL>,
+        test_numeric_array ARRAY<NUMERIC>,
+        test_date_array ARRAY<DATE>
+    ) PRIMARY KEY (test_int)",
+    "CREATE TABLE test_str (
+        id INT64 NOT NULL,
+        test_language STRING(50),
+        test_hello STRING(100)
+    ) PRIMARY KEY (id)",
+    "CREATE TABLE test_large (
+        id INT64 NOT NULL,
+        val STRING(100)
+    ) PRIMARY KEY (id)",
+];
+
+#[cfg(feature = "src_spanner")]
+const SPANNER_DML: &[&str] = &[
+    "INSERT INTO test_table (test_int, test_nullint, test_str, test_float, test_bool) VALUES
+        (1, 3, 'str1', NULL, TRUE),
+        (2, NULL, 'str2', 2.2, FALSE),
+        (0, 5, 'a', 3.1, NULL),
+        (3, 7, 'b', 3.0, FALSE),
+        (4, 9, 'c', 7.8, NULL),
+        (1314, 2, NULL, -10.0, TRUE)",
+    "INSERT INTO test_types (test_int, test_bool, test_date, test_timestamp, test_float, test_float32,
+        test_numeric, test_str, test_bytes, test_json, test_int_array, test_str_array,
+        test_float_array, test_bool_array, test_numeric_array, test_date_array) VALUES
+        (1, TRUE, '1937-01-28', '1970-01-01T00:00:01Z', 1.23, 1.5, NUMERIC '1.23', '😁😂😜',
+         b'\\x01\\x02\\x03', JSON '{\"key\": \"value\"}', [1, NULL, 3], ['a', NULL, 'c'],
+         [1.5, NULL], [TRUE, FALSE], [NUMERIC '1.5', NULL], [DATE '2020-01-01']),
+        (2, NULL, '2053-07-25', NULL, 234.56, NULL, NUMERIC '999999999999999999.123456789',
+         'こんにちはЗдра́в', b'\\x04\\x05\\x06', NULL, [], NULL, NULL, NULL, NULL, NULL),
+        (3, FALSE, NULL, '2004-02-29T12:00:01.3Z', NULL, -2.25, NULL, NULL, NULL, JSON '[1, 2, 3]',
+         NULL, [], [], [], [], [])",
+    "INSERT INTO test_str (id, test_language, test_hello) VALUES
+        (0, 'English', 'Hello'),
+        (1, '中文', '你好'),
+        (2, '日本語', 'こんにちは'),
+        (3, 'русский', 'Здра́вствуйте'),
+        (4, 'Emoji', '😁😂😜'),
+        (5, 'Latin1', '¥§¤®ð'),
+        (6, 'Extra', 'y̆'),
+        (7, 'Mixed', 'Ha好ち😁ðy̆'),
+        (8, '', NULL)",
+    "INSERT INTO test_large (id, val)
+        SELECT x, CONCAT('row-', CAST(x AS STRING)) FROM UNNEST(GENERATE_ARRAY(1, 5000)) AS x",
+];
+
+/// Create the test tables and rows in the database named by `dburl`. With `emulator_rest`, the
+/// emulator instance and database are created first through the emulator's REST admin endpoint.
+#[cfg(feature = "src_spanner")]
+fn spanner_setup(dburl: &str, emulator_rest: Option<String>) {
+    use google_cloud_lro::Poller;
+    use google_cloud_spanner::client::Spanner;
+    use google_cloud_spanner::statement::Statement;
+    use google_cloud_spanner_admin_instance_v1::model::Instance;
+    use tokio::runtime::Runtime;
+
+    let url = url::Url::parse(dburl).expect("parse SPANNER_URL");
+    let database = format!("{}{}", url.host_str().unwrap_or(""), url.path());
+    let parts: Vec<&str> = database.split('/').collect();
+    let (project, instance, db_id) = (parts[1], parts[3], parts[5]);
+    let instance_path = format!("projects/{project}/instances/{instance}");
+
+    let rt = Runtime::new().unwrap();
+    rt.block_on(async {
+        let spanner = Spanner::builder().build().await.expect("Spanner client");
+        let mut db_admin = spanner.database_admin_builder();
+        if let Some(endpoint) = &emulator_rest {
+            db_admin = db_admin.with_endpoint(endpoint.clone());
+        }
+        let db_admin = db_admin.build().await.expect("DatabaseAdmin client");
+        let ddl: Vec<String> = SPANNER_DDL.iter().map(|s| s.to_string()).collect();
+
+        if let Some(endpoint) = &emulator_rest {
+            let instance_admin = spanner
+                .instance_admin_builder()
+                .with_endpoint(endpoint.clone())
+                .build()
+                .await
+                .expect("InstanceAdmin client");
+            instance_admin
+                .create_instance()
+                .set_parent(format!("projects/{project}"))
+                .set_instance_id(instance)
+                .set_instance(
+                    Instance::new()
+                        .set_config(format!(
+                            "projects/{project}/instanceConfigs/emulator-config"
+                        ))
+                        .set_display_name(instance)
+                        .set_node_count(1),
+                )
+                .poller()
+                .until_done()
+                .await
+                .expect("create emulator instance");
+            db_admin
+                .create_database()
+                .set_parent(&instance_path)
+                .set_create_statement(format!("CREATE DATABASE `{db_id}`"))
+                .set_extra_statements(ddl)
+                .poller()
+                .until_done()
+                .await
+                .expect("create emulator database");
+        } else {
+            let drop: Vec<String> = ["test_table", "test_types", "test_str", "test_large"]
+                .iter()
+                .map(|t| format!("DROP TABLE IF EXISTS {t}"))
+                .collect();
+            for stmts in [drop, ddl] {
+                db_admin
+                    .update_database_ddl()
+                    .set_database(&database)
+                    .set_statements(stmts)
+                    .poller()
+                    .until_done()
+                    .await
+                    .expect("update test schema");
+            }
+        }
+
+        let db_client = spanner
+            .database_client(database.clone())
+            .build()
+            .await
+            .expect("DatabaseClient");
+        for dml in SPANNER_DML {
+            let stmt = Statement::builder(*dml).build();
+            db_client
+                .read_write_transaction()
+                .build()
+                .run(
+                    |tx: google_cloud_spanner::transaction::ReadWriteTransaction| {
+                        let stmt = stmt.clone();
+                        async move { tx.execute_update(stmt).await }
+                    },
+                )
+                .await
+                .unwrap_or_else(|e| panic!("insert test data failed: {e}\n{dml}"));
+        }
+    });
 }
